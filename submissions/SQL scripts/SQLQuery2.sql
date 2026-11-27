@@ -67,3 +67,12 @@ SELECT TOP 1 * FROM dbo.Audit_LoadLog ORDER BY LoadID DESC; -- 7326 / 653
 
 
 
+
+
+SELECT COUNT(*) FROM dbo.Fact_StudentWellbeing WHERE Age IS NOT NULL; -- 7,325
+
+
+
+SELECT * FROM dbo.Fact_StudentWellbeing;
+
+
