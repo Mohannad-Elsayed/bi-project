@@ -1,18 +1,18 @@
-import pandas as pd
+import os
+import pyreadstat
 
-stu = pd.read_csv("pirls2021_egypt_student.csv")
-home = pd.read_csv("pirls2021_egypt_home.csv")
-
-print("ASBGSB = 999999:", int((stu["ASBGSB"] == 999999).sum()))
-print("ASBGSB blank:", int(stu["ASBGSB"].isna().sum()))
-print("ASBGSB in-scale:", int(((stu["ASBGSB"] >= 3) & (stu["ASBGSB"] <= 13)).sum()))
-
-old_blanks = {
-    "ASBGSSB": 745, "ASBGDRL": 881, "ASBGSCR": 998,
-    "ASBGSLR": 695, "ASBGERL": 776, "ASDAGE": 1,
-    "ASBGHRL": 1390, "ASBHSES": 495, "ASBHELA": 530,
+files = {
+    "ASGEGYR5.sav": "pirls2021_egypt_student.csv",
+    "ASHEGYR5.sav": "pirls2021_egypt_home.csv",
+    "ASTEGYR5.sav": "pirls2021_egypt_teacher.csv",
+    "ACGEGYR5.sav": "pirls2021_egypt_school.csv",
 }
-for col, old in old_blanks.items():
-    df = home if col in home.columns else stu
-    new = int(df[col].isna().sum())
-    print(col, "blank now:", new, "| old:", old, "| dropped by:", old - new)
+
+for sav, csv in files.items():
+    if os.path.exists(csv) and os.path.getmtime(csv) >= os.path.getmtime(sav):
+        print(f"{csv} already up to date, skipping", flush=True)
+        continue
+    print(f"Reading {sav}...", flush=True)
+    df, meta = pyreadstat.read_sav(sav, user_missing=True)
+    df.to_csv(csv, index=False)
+    print(sav, df.shape, flush=True)
