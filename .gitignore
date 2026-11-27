@@ -2,3 +2,5 @@ old
 .venv/
 __pycache__/
 .ipynb_checkpoints/
+*.zip
+*.7z
