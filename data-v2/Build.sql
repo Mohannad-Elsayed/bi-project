@@ -14,7 +14,11 @@
 --   -> Power BI dashboard -> ML notebook (fact-v2.csv export).
 -- ----------------------------------------------------------------------------
 -- HOW TO RUN / RERUN
---   1. Run the SSIS package first. It loads Fact_StudentWellbeing_Raw
+--   1. If this script has run since the last SSIS run, run
+--      Reset_Before_SSIS.sql first (SSIS expects Dim_School.IDSCHOOL
+--      NVARCHAR; this script rebuilds it VARCHAR, and SSIS validation
+--      fails on the unicode mismatch without the reset).
+--      Then run the SSIS package. It loads Fact_StudentWellbeing_Raw
 --      (7,326 rows) and the audit tables into bi-project-v2.
 --   2. Run this whole script in SSMS. Section 0 destroys and recreates
 --      the whole database for a clean rerun, preserving only the SSIS
