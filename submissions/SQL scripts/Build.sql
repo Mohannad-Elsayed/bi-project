@@ -1,26 +1,146 @@
--- Build_All.sql -- BI Project v2, database bi-project-v2
--- Assembled from repo data/Schema.sql + data/Schema-v2.sql, corrected for v2.
--- Tested on my machine against the actual data-v2 CSVs (Python simulation):
---   Dim_School 192, Dim_Teacher 192, Dim_HomeContext 7326,
---   Dim_StudentDemographics 7326, Fact_StudentWellbeing 7326,
---   Mean BullyingScore 9.67, Mean ReadingScore 382.87.
--- I do NOT have SQL Server on my machine, so this T-SQL itself was NOT run
--- in SSMS -- run it in SSMS and check the counts at the end.
--- Two v2 facts this script is built around, both verified in the CSVs:
---   1. Coded missing values are stored as '999999.0' (and ASDAGE as '99.0'),
---      NOT '999999' / '99'. The old NULLIF(col,'999999') pattern misses them.
---      Every float below uses CASE ... IN ('','999999','999999.0') instead.
---   2. Fact_StudentWellbeing_Raw has NO school (ACBG*) columns -- the school
---      join in SSIS was a Lookup only. So school columns come from a staging
---      load of the school CSV below (Stg_School), joined via Dim_School.
---   3. IDs are stored as '5001.0' / '50010301.0' in the CSVs. IDSCHOOL is
---      normalised to '5001' with CAST(CAST(CAST(... AS FLOAT) AS INT) AS VARCHAR(50)).
+-- ============================================================================
+-- Build.sql -- Business Intelligence Final Project, Team 22, Education
+-- Primary-School Bullying Exposure and Safe-School Intervention Targeting
+-- PIRLS 2021 Egypt, Grade 4. Database: bi-project-v2 (localhost\MSSQLSERVER01)
+-- ----------------------------------------------------------------------------
+-- Coversheet item 3: SQL Server & Data Modeling (3 marks)
+--   Evidence: star schema -- one fact table, four dimension tables,
+--   four foreign keys, relationships explained in Section 8 below.
+-- Coversheet item 8: Final Documentation & Deliverables (1 mark)
+--   This file is the SQL scripts deliverable. It is commented section by
+--   section so it can be navigated live in the discussion.
+-- Connected workflow (coversheet general note):
+--   original .sav datasets -> sav-to-csv.py -> SSIS ETL -> this script
+--   -> Power BI dashboard -> ML notebook (fact-v2.csv export).
+-- ----------------------------------------------------------------------------
+-- HOW TO RUN / RERUN
+--   1. Run the SSIS package first. It loads Fact_StudentWellbeing_Raw
+--      (7,326 rows) and the audit tables into bi-project-v2.
+--   2. Run this whole script in SSMS. Section 0 destroys and recreates
+--      the whole database for a clean rerun, preserving only the SSIS
+--      output (Raw + audit tables) through tempdb, then Sections 1-9
+--      rebuild the star schema and verify the counts.
+--   3. Check Section 9: 192 / 192 / 7,326 / 7,326 / 7,326,
+--      distinct IDTEACH 192, null IDTEACH 0, AVG 9.67 / 382.87.
+-- ----------------------------------------------------------------------------
+-- Data facts this script is built around, verified in the CSVs:
+--   1. Coded missing values are stored as '999999.0' (ASDAGE as '99.0'),
+--      NOT '999999' / '99'. Every float below therefore uses
+--      CASE ... IN ('', '999999', '999999.0') to produce NULL.
+--   2. Fact_StudentWellbeing_Raw has NO school (ACBG*) columns -- the SSIS
+--      school step was a Lookup only. School columns come from a staging
+--      load of the school CSV (Stg_School), joined via Dim_School.
+--   3. IDs arrive float-formatted ('5001.0', '50010301.0'). They are
+--      normalised with CAST(CAST(CAST(... AS FLOAT) AS INT) AS VARCHAR(50)).
+--   4. Clean fact is 39 columns, including IDTEACH, with four FKs:
+--      FK_Fact_School, FK_Fact_Teacher, FK_Fact_Home, FK_Fact_Demo.
+-- ============================================================================
 
+-- ============================================================================
+-- 0. DESTRUCTION OF THE WHOLE DATABASE -- clean rerun from scratch.
+--    The SSIS output tables are first preserved in tempdb, the database
+--    is dropped and recreated empty, then the preserved tables are
+--    restored. Everything else (fact, dimensions, staging) is rebuilt
+--    by Sections 1-8. This replaces the old SQLQuery2.sql scratch file:
+--    all table-removal queries needed for a rerun live here.
+-- ============================================================================
+USE master;
+GO
+
+-- 0a. Preserve SSIS output (Raw + audit tables) in tempdb, if present.
+DROP TABLE IF EXISTS tempdb.dbo.BI_Raw_Backup;
+DROP TABLE IF EXISTS tempdb.dbo.BI_AuditRejected_Backup;
+DROP TABLE IF EXISTS tempdb.dbo.BI_AuditNoMatch_Backup;
+DROP TABLE IF EXISTS tempdb.dbo.BI_AuditLog_Backup;
+GO
+IF DB_ID(N'bi-project-v2') IS NOT NULL
+BEGIN
+    IF OBJECT_ID(N'[bi-project-v2].dbo.Fact_StudentWellbeing_Raw', N'U') IS NOT NULL
+        SELECT * INTO tempdb.dbo.BI_Raw_Backup
+        FROM [bi-project-v2].dbo.Fact_StudentWellbeing_Raw;
+    IF OBJECT_ID(N'[bi-project-v2].dbo.Audit_RejectedRows', N'U') IS NOT NULL
+        SELECT * INTO tempdb.dbo.BI_AuditRejected_Backup
+        FROM [bi-project-v2].dbo.Audit_RejectedRows;
+    IF OBJECT_ID(N'[bi-project-v2].dbo.Audit_NoMatchSchool', N'U') IS NOT NULL
+        SELECT * INTO tempdb.dbo.BI_AuditNoMatch_Backup
+        FROM [bi-project-v2].dbo.Audit_NoMatchSchool;
+    IF OBJECT_ID(N'[bi-project-v2].dbo.Audit_LoadLog', N'U') IS NOT NULL
+        SELECT * INTO tempdb.dbo.BI_AuditLog_Backup
+        FROM [bi-project-v2].dbo.Audit_LoadLog;
+END
+GO
+
+-- 0b. Drop the whole database and recreate it empty.
+IF DB_ID(N'bi-project-v2') IS NOT NULL
+BEGIN
+    ALTER DATABASE [bi-project-v2] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [bi-project-v2];
+END
+GO
+CREATE DATABASE [bi-project-v2];
+GO
 USE [bi-project-v2];
 GO
 
--- 0. Re-run safety: drop the clean fact first (it holds the FKs),
---    then the Dims, then the staging table.
+-- 0c. Restore the preserved SSIS output into the fresh database.
+IF OBJECT_ID(N'tempdb.dbo.BI_Raw_Backup', N'U') IS NOT NULL
+BEGIN
+    SELECT * INTO dbo.Fact_StudentWellbeing_Raw FROM tempdb.dbo.BI_Raw_Backup;
+    DROP TABLE tempdb.dbo.BI_Raw_Backup;
+END
+IF OBJECT_ID(N'tempdb.dbo.BI_AuditRejected_Backup', N'U') IS NOT NULL
+BEGIN
+    SELECT * INTO dbo.Audit_RejectedRows FROM tempdb.dbo.BI_AuditRejected_Backup;
+    DROP TABLE tempdb.dbo.BI_AuditRejected_Backup;
+END
+IF OBJECT_ID(N'tempdb.dbo.BI_AuditNoMatch_Backup', N'U') IS NOT NULL
+BEGIN
+    SELECT * INTO dbo.Audit_NoMatchSchool FROM tempdb.dbo.BI_AuditNoMatch_Backup;
+    DROP TABLE tempdb.dbo.BI_AuditNoMatch_Backup;
+END
+IF OBJECT_ID(N'tempdb.dbo.BI_AuditLog_Backup', N'U') IS NOT NULL
+BEGIN
+    SELECT * INTO dbo.Audit_LoadLog FROM tempdb.dbo.BI_AuditLog_Backup;
+    DROP TABLE tempdb.dbo.BI_AuditLog_Backup;
+END
+GO
+
+-- 0d. Audit tables: create empty if this is the first run (SSIS fills them).
+IF OBJECT_ID(N'dbo.Audit_RejectedRows', N'U') IS NULL
+    CREATE TABLE dbo.Audit_RejectedRows (
+        IDSTUD VARCHAR(50), IDSCHOOL NVARCHAR(50), ASBGSB VARCHAR(50),
+        BullyingTier NVARCHAR(50), RejectReason NVARCHAR(100),
+        RejectDate DATETIME DEFAULT GETDATE()
+    );
+IF OBJECT_ID(N'dbo.Audit_NoMatchSchool', N'U') IS NULL
+    CREATE TABLE dbo.Audit_NoMatchSchool (
+        IDSTUD VARCHAR(50), IDSCHOOL NVARCHAR(50), ASBGSB VARCHAR(50),
+        BullyingTier NVARCHAR(50), RejectReason NVARCHAR(100),
+        RejectDate DATETIME DEFAULT GETDATE()
+    );
+IF OBJECT_ID(N'dbo.Audit_LoadLog', N'U') IS NULL
+    CREATE TABLE dbo.Audit_LoadLog (
+        LoadID INT IDENTITY(1,1) PRIMARY KEY,
+        LoadedRows INT, RejectedRows INT,
+        LoadDate DATETIME DEFAULT GETDATE()
+    );
+GO
+
+-- 0e. Guard: without the SSIS load there is nothing to build from.
+IF OBJECT_ID(N'dbo.Fact_StudentWellbeing_Raw', N'U') IS NULL
+    THROW 50001, 'Fact_StudentWellbeing_Raw is missing. Run the SSIS package first, then rerun this script.', 1;
+GO
+
+-- 0f. Remove every warehouse table this script rebuilds (fact first,
+--     it holds the FKs), so Sections 1-8 always start clean.
+--     On a fresh database from 0b these are no-ops; they also make any
+--     partial rerun safe. Optional full-reload reset, if ever needed
+--     before rerunning SSIS (from the deleted SQLQuery2.sql):
+--       TRUNCATE TABLE dbo.Fact_StudentWellbeing_Raw;
+--       TRUNCATE TABLE dbo.Dim_School;
+--       TRUNCATE TABLE dbo.Audit_RejectedRows;
+--       TRUNCATE TABLE dbo.Audit_NoMatchSchool;
+--     Audit_LoadLog is never truncated: it appends one row per run.
 DROP TABLE IF EXISTS dbo.Fact_StudentWellbeing;
 DROP TABLE IF EXISTS dbo.Dim_School;
 DROP TABLE IF EXISTS dbo.Dim_Teacher;
@@ -154,12 +274,15 @@ SELECT DISTINCT
 FROM dbo.Fact_StudentWellbeing_Raw;
 GO
 
--- 6. Clean fact: Fact_StudentWellbeing, 7,326 rows x 38 columns.
+-- 6. Clean fact: Fact_StudentWellbeing, 7,326 rows x 39 columns.
+--    IDTEACH added 28 Nov 2026 (audit fix): every fact student has one teacher,
+--    verified in the CSVs -- 7,326 fact students, 192 distinct IDTEACH, 0 nulls.
 --    School columns (ACBGRRS, ACBGEAS, ACBGDAS, ACBG15, ACBG08, ACBG14B)
 --    come from Dim_School via the IDSCHOOL join, because Raw has none.
 CREATE TABLE dbo.Fact_StudentWellbeing (
     IDSTUD VARCHAR(50) NOT NULL PRIMARY KEY,
     IDSCHOOL VARCHAR(50) NOT NULL,
+    IDTEACH VARCHAR(50),
     BullyingScore FLOAT,
     BullyingTier VARCHAR(50),
     ReadingScore FLOAT,
@@ -193,7 +316,7 @@ CREATE TABLE dbo.Fact_StudentWellbeing (
 GO
 
 INSERT INTO dbo.Fact_StudentWellbeing
-    (IDSTUD, IDSCHOOL, BullyingScore, BullyingTier, ReadingScore,
+    (IDSTUD, IDSCHOOL, IDTEACH, BullyingScore, BullyingTier, ReadingScore,
      Gender, Age, SenseOfBelonging, DisciplineAndSafety, EarlyReadingActivities,
      LikesReading, HomeResourcesForLearning, ConfidentInReading, HomeSES, HomeEarlyLiteracy,
      SchoolReadingResources, SchoolEmphasisAcademicSuccess, SchoolDisciplineAndSafety,
@@ -206,6 +329,7 @@ INSERT INTO dbo.Fact_StudentWellbeing
 SELECT
     r.IDSTUD,
     CAST(CAST(CAST(r.IDSCHOOL AS FLOAT) AS INT) AS VARCHAR(50)) AS IDSCHOOL,
+    CAST(CAST(CAST(r.IDTEACH AS FLOAT) AS INT) AS VARCHAR(50)) AS IDTEACH,
     CASE WHEN LTRIM(RTRIM(r.ASBGSB)) IN ('', '999999', '999999.0') THEN NULL ELSE CAST(r.ASBGSB AS FLOAT) END,
     r.BullyingTier,
     (CAST(r.ASRREA01 AS FLOAT) + CAST(r.ASRREA02 AS FLOAT) + CAST(r.ASRREA03 AS FLOAT)
@@ -250,9 +374,10 @@ GO
 DROP TABLE IF EXISTS dbo.Stg_School;
 GO
 
--- 8. FKs on the clean fact -- only these three, once each (no duplicate FK_Fact_School).
---    No FK to Dim_Teacher on the clean fact, per the plan.
+-- 8. FKs on the clean fact -- four, once each (no duplicate FK_Fact_School).
+--    FK_Fact_Teacher added 28 Nov 2026 (audit fix): Dim_Teacher is no longer orphaned.
 ALTER TABLE dbo.Fact_StudentWellbeing ADD CONSTRAINT FK_Fact_School FOREIGN KEY (IDSCHOOL) REFERENCES dbo.Dim_School (IDSCHOOL);
+ALTER TABLE dbo.Fact_StudentWellbeing ADD CONSTRAINT FK_Fact_Teacher FOREIGN KEY (IDTEACH) REFERENCES dbo.Dim_Teacher (IDTEACH);
 ALTER TABLE dbo.Fact_StudentWellbeing ADD CONSTRAINT FK_Fact_Home FOREIGN KEY (IDSTUD) REFERENCES dbo.Dim_HomeContext (IDSTUD);
 ALTER TABLE dbo.Fact_StudentWellbeing ADD CONSTRAINT FK_Fact_Demo FOREIGN KEY (IDSTUD) REFERENCES dbo.Dim_StudentDemographics (IDSTUD);
 GO
@@ -263,5 +388,7 @@ SELECT COUNT(*) FROM dbo.Dim_Teacher; -- 192
 SELECT COUNT(*) FROM dbo.Dim_HomeContext; -- 7326
 SELECT COUNT(*) FROM dbo.Dim_StudentDemographics; -- 7326
 SELECT COUNT(*) FROM dbo.Fact_StudentWellbeing; -- 7326
+SELECT COUNT(DISTINCT IDTEACH) FROM dbo.Fact_StudentWellbeing; -- 192
+SELECT COUNT(*) FROM dbo.Fact_StudentWellbeing WHERE IDTEACH IS NULL; -- 0
 SELECT AVG(BullyingScore), AVG(ReadingScore) FROM dbo.Fact_StudentWellbeing; -- 9.67 / 382.87
 GO
