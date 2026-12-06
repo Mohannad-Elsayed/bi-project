@@ -39,5 +39,17 @@ CREATE TABLE dbo.Dim_School
 );
 GO
 
-PRINT 'Dim_School reset to NVARCHAR(50). Run the SSIS package now, then Build.sql.';
+-- The package has no Clear Load Tables task, so a rerun APPENDS to Raw
+-- and the audit tables (Raw doubled to 14,652 on 6 Dec 2026 and the
+-- fact insert failed on duplicate PK). Clear them here instead.
+-- Audit_LoadLog is never truncated: it appends one row per run.
+IF OBJECT_ID(N'dbo.Fact_StudentWellbeing_Raw', N'U') IS NOT NULL
+    TRUNCATE TABLE dbo.Fact_StudentWellbeing_Raw;
+IF OBJECT_ID(N'dbo.Audit_RejectedRows', N'U') IS NOT NULL
+    TRUNCATE TABLE dbo.Audit_RejectedRows;
+IF OBJECT_ID(N'dbo.Audit_NoMatchSchool', N'U') IS NOT NULL
+    TRUNCATE TABLE dbo.Audit_NoMatchSchool;
+GO
+
+PRINT 'Dim_School reset, Raw and audit tables cleared. Run SSIS now, then Build.sql.';
 GO
