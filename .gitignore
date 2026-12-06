@@ -4,3 +4,10 @@ __pycache__/
 .ipynb_checkpoints/
 *.zip
 *.7z
+.vs/
+bin/
+obj/
+*.dtproj.user
+_internal/
+dist/
+*.exe

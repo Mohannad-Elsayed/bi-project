@@ -181,6 +181,7 @@ CREATE TABLE dbo.Stg_School (
 );
 GO
 
+-- EDIT THIS PATH on another machine: school CSV produced by sav-to-csv.py.
 BULK INSERT dbo.Stg_School
 FROM 'C:\Users\mohan\Documents\bi-project\data-v2\pirls2021_egypt_school.csv'
 WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '\n', TABLOCK);
