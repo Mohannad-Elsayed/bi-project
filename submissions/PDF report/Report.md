@@ -171,7 +171,7 @@ SSIS is used for ETL.
 4. **Log Audit Counts** — Execute SQL Task, last.
    Inserts loaded and rejected counts into `Audit_LoadLog`.
 
-<div class="landscape-page">
+<div class="portrait-page">
 
 ![SSIS Control Flow, tasks in order after successful run](screenshots/01-ssis-control-flow.png)
 
@@ -774,14 +774,7 @@ It feeds Page 3 of the dashboard.
 
 <div class="landscape-page">
 
-<div class="landscape-page">
-
 ![Notebook: model training and metrics](screenshots/07-notebook-metrics.png)
-
-*Figure: Decision Tree training and evaluation in ml-v3.ipynb. Regressor MAE and classifier Often metrics.*
-
-</div>
-
 
 *Figure: Decision Tree training and evaluation in ml-v3.ipynb. Regressor MAE and classifier Often metrics.*
 
